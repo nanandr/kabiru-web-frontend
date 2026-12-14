@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import Sidebar from "@/components/layout/Sidebar";
 import TopBar from "@/components/layout/TopBar";
 
@@ -5,7 +7,9 @@ export default function LearnerLayout({ children }: { children: React.ReactNode 
   return (
     <div className="min-h-screen bg-white">
       {/* Sidebar tetap di kiri */}
-      <Sidebar />
+      <Suspense fallback={null}>
+        <Sidebar />
+      </Suspense>
 
       {/* Area utama */}
       <div className="ml-[306px] min-h-screen">

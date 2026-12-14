@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+
 import LearningJourneyContent from "@/components/belajar/journey/LearningJourneyContent";
 import DashboardWidgets from "@/components/dashboard/DashboardWidgets";
 
@@ -8,7 +10,7 @@ interface LearningJourneyPageProps {
   params: Promise<{ sectionId: string }>;
 }
 
-export default async function LearningJourneyPage({ params }: LearningJourneyPageProps) {
+async function LearningJourneyContentSection({ params }: LearningJourneyPageProps) {
   const { sectionId } = await params;
 
   const journeyData = {
@@ -26,5 +28,13 @@ export default async function LearningJourneyPage({ params }: LearningJourneyPag
         <DashboardWidgets data={dashboardData.widgets} className="space-y-6" />
       </div>
     </div>
+  );
+}
+
+export default function LearningJourneyPage({ params }: LearningJourneyPageProps) {
+  return (
+    <Suspense fallback={null}>
+      <LearningJourneyContentSection params={params} />
+    </Suspense>
   );
 }
