@@ -10,6 +10,9 @@ export interface PracticeStudyCaseResultCriterion {
 export interface PracticeStudyCaseResult {
   category: StudyCaseCategory;
   itemId: string;
+  studySet?: string;
+  nextStudySet?: string;
+  nextMaterialHref?: string;
   level: string;
   score: number;
   rating: string;
@@ -41,4 +44,5 @@ export interface ResultMetricListProps {
 export interface ResultActionsProps {
   reviewHref: string;
   continueHref: string;
+  continueLabel?: string;
 }

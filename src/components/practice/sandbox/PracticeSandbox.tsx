@@ -13,6 +13,8 @@ import { getMockStatus, mockRequestHint } from "@/data/aiAgentMock";
 import type { ChatMessage } from "@/types/aiAgent";
 import { useRouter } from "next/navigation";
 import { practiceStudyCaseResultData } from "@/data/practiceStudyCaseResultData";
+import { buildStudyCaseResult, calculateStudyCaseScore } from "@/lib/studyCaseScoring";
+import { loadStudyCaseProgress, saveStudyCaseProgress, saveStudyCaseResult } from "@/lib/studyCaseStorage";
 import type { StoredPracticeStudyCaseResult } from "@/types/practiceStudyCaseResult";
 import type { PracticeStudyCase, PracticeStudyCaseQuestion } from "@/types/practiceStudyCase";
 
@@ -48,6 +50,12 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
 
   const [terminalOutput, setTerminalOutput] = useState("");
 
+  const [terminalLogsByQuestion, setTerminalLogsByQuestion] = useState<Record<string, string>>({});
+
+  const [actualOutputsByQuestion, setActualOutputsByQuestion] = useState<Record<string, string>>({});
+
+  const [hasHydratedProgress, setHasHydratedProgress] = useState(false);
+
   const [isRunning, setIsRunning] = useState(false);
 
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -75,6 +83,68 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
   const outputAccumulatorRef = useRef("");
 
   const runIdRef = useRef(0);
+
+  // Pulihkan progres (jawaban, output uji coba, & skor) dari cookie/storage saat komponen dimuat.
+  useEffect(() => {
+    const frameId = requestAnimationFrame(() => {
+      const saved = loadStudyCaseProgress(studyCase.category, studyCase.itemId, studyCase.studySet);
+
+      if (saved) {
+        if (saved.activeIndex >= 0 && saved.activeIndex < studyCase.questions.length) {
+          setActiveIndex(saved.activeIndex);
+        }
+
+        if (saved.codes && Object.keys(saved.codes).length > 0) {
+          setCodes((previous) => ({ ...previous, ...saved.codes }));
+        }
+
+        if (saved.actualOutputsByQuestion) {
+          setActualOutputsByQuestion(saved.actualOutputsByQuestion);
+        }
+
+        if (Array.isArray(saved.completedQuestionIds)) {
+          setCompletedQuestionIds(new Set(saved.completedQuestionIds));
+        }
+
+        if (saved.wrongAttemptsByQuestion) {
+          setWrongAttemptsByQuestion(saved.wrongAttemptsByQuestion);
+        }
+      }
+
+      setHasHydratedProgress(true);
+    });
+
+    return () => cancelAnimationFrame(frameId);
+  }, [studyCase.category, studyCase.itemId, studyCase.studySet, studyCase.questions.length]);
+
+  // Simpan progres (jawaban & skor) ke cookie dan localStorage setiap kali berubah.
+  useEffect(() => {
+    if (!hasHydratedProgress) return;
+
+    const completedIds = Array.from(completedQuestionIds);
+    const score = calculateStudyCaseScore(studyCase.questions.length, completedIds.length);
+
+    saveStudyCaseProgress(studyCase.category, studyCase.itemId, {
+      activeIndex,
+      codes,
+      actualOutputsByQuestion,
+      completedQuestionIds: completedIds,
+      wrongAttemptsByQuestion,
+      score,
+      updatedAt: new Date().toISOString(),
+    }, studyCase.studySet);
+  }, [
+    hasHydratedProgress,
+    studyCase.category,
+    studyCase.itemId,
+    studyCase.studySet,
+    studyCase.questions.length,
+    activeIndex,
+    codes,
+    actualOutputsByQuestion,
+    completedQuestionIds,
+    wrongAttemptsByQuestion,
+  ]);
 
   // Bersihkan Worker dan timeout saat meninggalkan halaman.
   useEffect(() => {
@@ -136,6 +206,11 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
     const actualOutput = normalizeOutput(outputAccumulatorRef.current);
 
     const expectedOutput = normalizeOutput(question.expectedOutput);
+
+    setActualOutputsByQuestion((previous) => ({
+      ...previous,
+      [question.id]: actualOutput,
+    }));
 
     if (actualOutput === expectedOutput) {
       setCompletedQuestionIds((previous) => {
@@ -346,7 +421,7 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
     });
   };
 
-  // Navigasi soal.
+  // Navigasi soal (tanpa pindah halaman, skor & jawaban tetap tersimpan).
   const handleStepChange = (index: number) => {
     if (isRunning || isSubmitted) return;
 
@@ -354,14 +429,30 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
       return;
     }
 
+    const updatedLogs = {
+      ...terminalLogsByQuestion,
+      [activeQuestion.id]: terminalOutput,
+    };
+    setTerminalLogsByQuestion(updatedLogs);
+
+    const targetQuestion = studyCase.questions[index];
+
     setActiveIndex(index);
 
-    setTerminalOutput("");
+    setTerminalOutput(targetQuestion ? (updatedLogs[targetQuestion.id] ?? "") : "");
 
     outputAccumulatorRef.current = "";
   };
 
-  // Submit jawaban.
+  const handlePrevQuestion = () => {
+    handleStepChange(activeIndex - 1);
+  };
+
+  const handleNextQuestion = () => {
+    handleStepChange(activeIndex + 1);
+  };
+
+  // Submit jawaban setelah selesai.
   const handleSubmit = () => {
     if (isRunning || isSubmitted) return;
 
@@ -373,19 +464,27 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
       return;
     }
 
+    const completedIds = Array.from(completedQuestionIds);
+    const computedResult = buildStudyCaseResult({
+      template: resultTemplate,
+      totalQuestions: studyCase.questions.length,
+      completedCount: completedIds.length,
+      wrongAttemptsByQuestion,
+    });
+
     // Buat data hasil submit.
     const submission: StoredPracticeStudyCaseResult = {
-      ...resultTemplate,
+      ...computedResult,
+      studySet: studyCase.studySet,
+      nextStudySet: studyCase.nextStudySet,
+      nextMaterialHref: studyCase.nextMaterialHref,
       submittedAt: new Date().toISOString(),
-      completedQuestionIds: Array.from(completedQuestionIds),
+      completedQuestionIds: completedIds,
     };
 
-    // Simpan hasil selama sesi browser berlangsung.
-    const storageKey = `kabiru:practice-study-case-result:${studyCase.category}:${studyCase.itemId}`;
-
-    try {
-      window.sessionStorage.setItem(storageKey, JSON.stringify(submission));
-    } catch {
+    // Simpan hasil ke sessionStorage & cookie.
+    const saved = saveStudyCaseResult(submission);
+    if (!saved) {
       appendTerminalOutput("Hasil tidak dapat disimpan pada sesi browser ini.");
       return;
     }
@@ -393,7 +492,10 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
     setIsSubmitted(true);
 
     // Buka halaman hasil.
-    router.push(`/practice/${studyCase.category}/${studyCase.itemId}/study-case/result`);
+    const resultPath = studyCase.studySet
+      ? `/practice/${studyCase.category}/${studyCase.itemId}/study-case/${studyCase.studySet}/result`
+      : `/practice/${studyCase.category}/${studyCase.itemId}/study-case/result`;
+    router.push(resultPath);
   };
 
   // Hasil Studi Kasus
@@ -447,12 +549,23 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
             title={studyCase.title}
             description={studyCase.description}
             isSubmitted={isSubmitted}
+            studySet={studyCase.studySet}
           />
 
           {/* Panel Soal dan Editor */}
           <div className="mt-10 grid min-w-0 grid-cols-1 items-stretch gap-8 lg:grid-cols-[331px_minmax(0,1fr)] lg:gap-[38px]">
             {/* Panel Soal */}
-            <SandboxQuestionPanel questions={studyCase.questions} activeIndex={activeIndex} onStepChange={handleStepChange} disabled={isRunning || isSubmitted} />
+            <SandboxQuestionPanel
+              questions={studyCase.questions}
+              activeIndex={activeIndex}
+              onStepChange={handleStepChange}
+              disabled={isRunning || isSubmitted}
+              completedQuestionIds={completedQuestionIds}
+              actualOutput={actualOutputsByQuestion[activeQuestion.id]}
+              hasTested={Object.prototype.hasOwnProperty.call(actualOutputsByQuestion, activeQuestion.id)}
+              isPassed={completedQuestionIds.has(activeQuestion.id)}
+              studySet={studyCase.studySet}
+            />
 
             {/* Editor dan Terminal */}
             <section className="flex h-[476px] min-w-0 flex-col">
@@ -471,7 +584,16 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
           </div>
 
           {/* Tombol Aksi */}
-          <SandboxActions isRunning={isRunning} isSubmitted={isSubmitted} onRun={handleRun} onSubmit={handleSubmit} />
+          <SandboxActions
+            isRunning={isRunning}
+            isSubmitted={isSubmitted}
+            isLastQuestion={activeIndex === studyCase.questions.length - 1}
+            hasPrevQuestion={activeIndex > 0}
+            onRun={handleRun}
+            onPrev={handlePrevQuestion}
+            onNext={handleNextQuestion}
+            onSubmit={handleSubmit}
+          />
         </main>
       </div>
 

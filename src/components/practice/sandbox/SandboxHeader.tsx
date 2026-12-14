@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import type { SandboxHeaderProps } from "@/types/practiceStudyCase";
 
-export default function SandboxHeader({ category, itemId, moduleLabel, title, description, isSubmitted }: SandboxHeaderProps) {
+export default function SandboxHeader({ category, itemId, moduleLabel, title, description, isSubmitted, studySet }: SandboxHeaderProps) {
   return (
     <header className="flex items-start gap-6 rounded-[14px] border-2 border-[#3674B5] bg-white px-6 py-5 text-[#3F3F46] shadow-[0_6px_0_#3674B5] md:px-[30px]">
       {/* Button Kembali */}

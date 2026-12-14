@@ -1,4 +1,5 @@
 import type { PracticeStudyCase } from "@/types/practiceStudyCase";
+import { javascriptStudyCaseData } from "./javascriptStudyCaseData";
 
 export const practiceStudyCaseData: PracticeStudyCase[] = [
   // =====================================================
@@ -77,75 +78,7 @@ print("Keliling:", keliling)
   // =====================================================
   // 2. PEMROGRAMAN - JAVASCRIPT
   // =====================================================
-  {
-    id: "javascript-study-case",
-    category: "pemrograman",
-    itemId: "javascript",
-    moduleLabel: "STUDI KASUS · MODUL PEMROGRAMAN",
-    title: "JavaScript",
-    description: "Kerjakan soal, lalu submit untuk melihat hasil. Setelah submit, jawaban tidak dapat diubah kembali.",
-    language: "javascript",
-    filename: "main.js",
-    questions: [
-      {
-        id: "javascript-1",
-        title: "Rata-rata Tiga Angka",
-        description: "Buatlah program untuk menghitung rata-rata dari tiga angka, kemudian tampilkan hasil perhitungannya.",
-        expectedOutput: "Rata-rata: 7",
-        starterCode: `let a = 5;
-let b = 7;
-let c = 9;
-
-// TODO: Hitung rata-rata ketiga angka
-
-// TODO: Tampilkan hasilnya
-`,
-      },
-      {
-        id: "javascript-2",
-        title: "Menukar Dua Variabel",
-        description: "Buatlah program yang menukar isi variabel a dan b, lalu tampilkan nilainya sebelum dan sesudah ditukar.",
-        expectedOutput: "sebelum: a = 5, b = 2\nsesudah: a = 2, b = 5",
-        starterCode: `let a = 5;
-let b = 2;
-
-console.log(\`sebelum: a = \${a}, b = \${b}\`);
-
-// TODO: Tukar nilai variabel a dan b
-
-console.log(\`sesudah: a = \${a}, b = \${b}\`);
-`,
-      },
-      {
-        id: "javascript-3",
-        title: "Luas dan Keliling Persegi Panjang",
-        description: "Buatlah program untuk menghitung luas dan keliling persegi panjang dengan panjang 8 dan lebar 5.",
-        expectedOutput: "Luas: 40\nKeliling: 26",
-        starterCode: `let panjang = 8;
-let lebar = 5;
-
-// TODO: Hitung luas persegi panjang
-
-// TODO: Hitung keliling persegi panjang
-
-console.log("Luas:", luas);
-console.log("Keliling:", keliling);
-`,
-      },
-      {
-        id: "javascript-4",
-        title: "Bilangan Genap atau Ganjil",
-        description: "Buatlah program untuk menentukan apakah angka 7 termasuk bilangan genap atau ganjil menggunakan operator modulo.",
-        expectedOutput: "7 adalah bilangan ganjil",
-        starterCode: `let angka = 7;
-
-// TODO: Periksa apakah angka habis dibagi 2
-
-// TODO: Tampilkan hasil pemeriksaan
-`,
-      },
-    ],
-  },
+  ...javascriptStudyCaseData,
 
   // =====================================================
   // 3. ALGORITMA - PENGENALAN ALGORITMA

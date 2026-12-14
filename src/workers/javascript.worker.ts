@@ -66,12 +66,55 @@ workerScope.onmessage = async (event) => {
 
     send("status", "Menjalankan program JavaScript...");
 
+    const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+    let resolveAllTimers: (() => void) | null = null;
+
+    const notifyIfIdle = () => {
+      if (pendingTimers.size === 0 && resolveAllTimers) {
+        const done = resolveAllTimers;
+        resolveAllTimers = null;
+        done();
+      }
+    };
+
+    const trackedSetTimeout = (callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+      const id = globalThis.setTimeout(() => {
+        pendingTimers.delete(id);
+        try {
+          callback(...args);
+        } catch (err) {
+          send("error", err instanceof Error ? (err.stack ?? err.message) : String(err));
+        } finally {
+          Promise.resolve().then(notifyIfIdle);
+        }
+      }, delay);
+
+      pendingTimers.add(id);
+      return id;
+    };
+
+    const trackedClearTimeout = (id?: ReturnType<typeof setTimeout>) => {
+      if (id === undefined) return;
+      globalThis.clearTimeout(id);
+      pendingTimers.delete(id);
+      Promise.resolve().then(notifyIfIdle);
+    };
+
     // AsyncFunction mendukung top-level await.
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<unknown>;
 
-    const execute = new AsyncFunction("console", code);
+    const execute = new AsyncFunction("console", "setTimeout", "clearTimeout", code);
 
-    const result = await execute(sandboxConsole);
+    const result = await execute(sandboxConsole, trackedSetTimeout, trackedClearTimeout);
+
+    // Beri kesempatan microtask & timer yang baru dijadwalkan untuk berjalan.
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
+    if (pendingTimers.size > 0) {
+      await new Promise<void>((resolve) => {
+        resolveAllTimers = resolve;
+      });
+    }
 
     if (result !== undefined) {
       write("output", [result]);

@@ -123,6 +123,8 @@ export default function PracticeLessonMarkdown({ markdown, showCodeLanguage }: P
     // Heading pada Markdown
     h2: ({ children }) => <h2 className="mb-4 mt-7 text-2xl font-semibold text-[#3A3F48] first:mt-0">{children}</h2>,
 
+    h3: ({ children }) => <h3 className="mb-2 mt-5 text-lg font-semibold text-[#3A3F48] first:mt-0">{children}</h3>,
+
     // Table
     table: ({ children }) => (
       <div className="my-5 overflow-x-auto rounded-lg border border-[#BABEC6] bg-white px-4">

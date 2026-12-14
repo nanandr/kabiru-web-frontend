@@ -14,6 +14,9 @@ export interface PracticeStudyCase {
   id: string;
   category: StudyCaseCategory;
   itemId: string;
+  studySet?: string;
+  nextStudySet?: string;
+  nextMaterialHref?: string;
   moduleLabel: string;
   title: string;
   description: string;
@@ -27,6 +30,11 @@ export interface SandboxQuestionPanelProps {
   activeIndex: number;
   onStepChange: (index: number) => void;
   disabled?: boolean;
+  completedQuestionIds?: Set<string>;
+  actualOutput?: string;
+  hasTested?: boolean;
+  isPassed?: boolean;
+  studySet?: string;
 }
 
 export interface SandboxCodeEditorProps {
@@ -45,7 +53,11 @@ export interface SandboxTerminalProps {
 export interface SandboxActionsProps {
   isRunning: boolean;
   isSubmitted: boolean;
+  isLastQuestion: boolean;
+  hasPrevQuestion: boolean;
   onRun: () => void;
+  onPrev: () => void;
+  onNext: () => void;
   onSubmit: () => void;
 }
 
@@ -56,6 +68,7 @@ export interface SandboxHeaderProps {
   title: string;
   description: string;
   isSubmitted: boolean;
+  studySet?: string;
 }
 
 export interface SandboxStepsProps {
@@ -63,4 +76,5 @@ export interface SandboxStepsProps {
   activeIndex: number;
   onStepChange: (index: number) => void;
   disabled?: boolean;
+  completedQuestionIds?: Set<string>;
 }

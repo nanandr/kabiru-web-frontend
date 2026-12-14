@@ -7,41 +7,30 @@ import ResultRadarChart from "./ResultRadarChart";
 import ResultMetricList from "./ResultMetricList";
 import ResultActions from "./ResultActions";
 
-import type { PracticeStudyCaseResult, PracticeStudyCaseResultPageProps, StoredPracticeStudyCaseResult } from "@/types/practiceStudyCaseResult";
+import { loadStudyCaseResult } from "@/lib/studyCaseStorage";
+import type { StoredPracticeStudyCaseResult } from "@/types/practiceStudyCaseResult";
+import type { PracticeStudyCaseResult, PracticeStudyCaseResultPageProps } from "@/types/practiceStudyCaseResult";
 
 export default function PracticeStudyCaseResultPage({ initialResult }: PracticeStudyCaseResultPageProps) {
-  const [result, setResult] = useState<PracticeStudyCaseResult>(initialResult);
+  const [stored, setStored] = useState<StoredPracticeStudyCaseResult | null>(null);
 
   useEffect(() => {
-    const storageKey = `kabiru:practice-study-case-result:${initialResult.category}:${initialResult.itemId}`;
+    const frameId = requestAnimationFrame(() => {
+      const storedResult = loadStudyCaseResult(initialResult.category, initialResult.itemId, initialResult.studySet);
+      if (storedResult) setStored(storedResult);
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [initialResult.category, initialResult.itemId, initialResult.studySet]);
 
-    try {
-      const storedValue = window.sessionStorage.getItem(storageKey);
-
-      if (!storedValue) return;
-
-      const storedResult = JSON.parse(storedValue) as StoredPracticeStudyCaseResult;
-
-      // Pastikan hasil yang dibaca memang milik materi ini.
-      if (
-        storedResult.category !== initialResult.category ||
-        storedResult.itemId !== initialResult.itemId ||
-        !Array.isArray(storedResult.criteria) ||
-        typeof storedResult.score !== "number" ||
-        typeof storedResult.feedback !== "string"
-      ) {
-        return;
-      }
-
-      setResult(storedResult);
-    } catch (error) {
-      console.error("Gagal membaca hasil studi kasus:", error);
-    }
-  }, [initialResult.category, initialResult.itemId]);
+  const result = stored ?? initialResult;
 
   const reviewHref = `/practice/${result.category}/${result.itemId}`;
 
-  const continueHref = "/practice";
+  const isLatihan = Boolean(result.studySet);
+  const continueHref = result.nextStudySet
+    ? `/practice/${result.category}/${result.itemId}/study-case/${result.nextStudySet}`
+    : result.nextMaterialHref ?? "/practice";
+  const continueLabel = result.nextStudySet ? "Lanjut Latihan Berikutnya" : "Lanjut Materi Berikutnya";
 
   return (
     <main className="mx-auto max-w-[1440px] px-4 pb-14 pt-[58px] text-center">
@@ -71,7 +60,7 @@ export default function PracticeStudyCaseResultPage({ initialResult }: PracticeS
       </section>
 
       {/* Action Buttons */}
-      <ResultActions reviewHref={reviewHref} continueHref={continueHref} />
+      <ResultActions reviewHref={reviewHref} continueHref={continueHref} continueLabel={isLatihan ? continueLabel : undefined} />
     </main>
   );
 }
