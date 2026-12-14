@@ -2,12 +2,33 @@ export type SandboxLanguage = "python" | "javascript";
 
 export type StudyCaseCategory = "algoritma" | "pemrograman";
 
+export interface StudyCaseTestCase {
+  id: string;
+  label: string;
+  inputDisplay: string;
+  preambleCode?: string;
+  inputOverrides?: Record<string, string>;
+  testCode?: string;
+  expectedOutput: string;
+}
+
+export interface StudyCaseTestCaseResult {
+  id: string;
+  label: string;
+  inputDisplay: string;
+  expectedOutput: string;
+  actualOutput: string;
+  passed: boolean;
+  error?: string;
+}
+
 export interface PracticeStudyCaseQuestion {
   id: string;
   title: string;
   description: string;
   expectedOutput: string;
   starterCode: string;
+  testCases?: StudyCaseTestCase[];
 }
 
 export interface PracticeStudyCase {
@@ -35,6 +56,7 @@ export interface SandboxQuestionPanelProps {
   hasTested?: boolean;
   isPassed?: boolean;
   studySet?: string;
+  testCaseResults?: StudyCaseTestCaseResult[];
 }
 
 export interface SandboxCodeEditorProps {

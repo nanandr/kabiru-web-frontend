@@ -49,6 +49,6 @@ export interface PracticeCodeBlockProps {
 }
 
 export interface PracticeInformationBlockProps {
-  title: React.ReactNode;
+  title?: React.ReactNode;
   children: React.ReactNode;
 }

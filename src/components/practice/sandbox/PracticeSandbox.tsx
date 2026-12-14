@@ -16,7 +16,7 @@ import { practiceStudyCaseResultData } from "@/data/practiceStudyCaseResultData"
 import { buildStudyCaseResult, calculateStudyCaseScore } from "@/lib/studyCaseScoring";
 import { loadStudyCaseProgress, saveStudyCaseProgress, saveStudyCaseResult } from "@/lib/studyCaseStorage";
 import type { StoredPracticeStudyCaseResult } from "@/types/practiceStudyCaseResult";
-import type { PracticeStudyCase, PracticeStudyCaseQuestion } from "@/types/practiceStudyCase";
+import type { PracticeStudyCase, PracticeStudyCaseQuestion, StudyCaseTestCaseResult } from "@/types/practiceStudyCase";
 
 const SandboxCodeEditor = dynamic(() => import("./SandboxCodeEditor"), {
   ssr: false,
@@ -32,6 +32,21 @@ interface WorkerResponse {
   runId: number;
   text?: string;
 }
+
+const applyInputOverrides = (code: string, overrides?: Record<string, string>) => {
+  if (!overrides) return code;
+
+  let nextCode = code;
+  for (const [varName, value] of Object.entries(overrides)) {
+    const declRegex = new RegExp(`^([ \\t]*(?:let|const|var)\\s+${varName}\\s*=\\s*)([^;\\n]+)`, "m");
+    if (declRegex.test(nextCode)) {
+      nextCode = nextCode.replace(declRegex, `$1${value}`);
+    } else {
+      nextCode = `let ${varName} = ${value};\n${nextCode}`;
+    }
+  }
+  return nextCode;
+};
 
 const normalizeOutput = (value: string) =>
   value
@@ -53,6 +68,8 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
   const [terminalLogsByQuestion, setTerminalLogsByQuestion] = useState<Record<string, string>>({});
 
   const [actualOutputsByQuestion, setActualOutputsByQuestion] = useState<Record<string, string>>({});
+
+  const [testCaseResultsByQuestion, setTestCaseResultsByQuestion] = useState<Record<string, StudyCaseTestCaseResult[]>>({});
 
   const [hasHydratedProgress, setHasHydratedProgress] = useState(false);
 
@@ -174,15 +191,6 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
     setTerminalOutput((previous) => (previous ? `${previous}\n${text}` : text));
   };
 
-  // Tambahkan output program yang akan diperiksa.
-  const appendProgramOutput = (text: string) => {
-    if (text === "") return;
-
-    outputAccumulatorRef.current += outputAccumulatorRef.current.length > 0 ? `\n${text}` : text;
-
-    appendTerminalOutput(text);
-  };
-
   const clearRunTimeout = () => {
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
@@ -195,105 +203,6 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
     workerRef.current?.terminate();
 
     workerRef.current = null;
-  };
-
-  // Periksa output setelah program selesai.
-  const finishExecution = (question: PracticeStudyCaseQuestion) => {
-    clearRunTimeout();
-
-    setIsRunning(false);
-
-    const actualOutput = normalizeOutput(outputAccumulatorRef.current);
-
-    const expectedOutput = normalizeOutput(question.expectedOutput);
-
-    setActualOutputsByQuestion((previous) => ({
-      ...previous,
-      [question.id]: actualOutput,
-    }));
-
-    if (actualOutput === expectedOutput) {
-      setCompletedQuestionIds((previous) => {
-        const next = new Set(previous);
-
-        next.add(question.id);
-
-        return next;
-      });
-
-      appendTerminalOutput("✓ Output sesuai dengan yang diharapkan.");
-    } else {
-      setCompletedQuestionIds((previous) => {
-        const next = new Set(previous);
-
-        next.delete(question.id);
-
-        return next;
-      });
-
-      setWrongAttemptsByQuestion((previous) => ({
-        ...previous,
-        [question.id]: (previous[question.id] ?? 0) + 1,
-      }));
-
-      appendTerminalOutput("Output belum sesuai dengan yang diharapkan. Silakan periksa kembali kode program.");
-    }
-  };
-
-  // Menangani pesan dari Python Worker dan JavaScript Worker.
-  const handleWorkerMessage = (event: MessageEvent<WorkerResponse>, question: PracticeStudyCaseQuestion, runId: number) => {
-    const message = event.data;
-
-    // Abaikan pesan dari sesi eksekusi sebelumnya.
-    if (message.runId !== runId) return;
-
-    switch (message.type) {
-      case "status": {
-        appendTerminalOutput(message.text ?? "");
-        break;
-      }
-
-      case "output": {
-        appendProgramOutput(message.text ?? "");
-        break;
-      }
-
-      case "stderr": {
-        appendTerminalOutput(`Warning: ${message.text ?? ""}`);
-        break;
-      }
-
-      case "error": {
-        clearRunTimeout();
-
-        setIsRunning(false);
-
-        setCompletedQuestionIds((previous) => {
-          const next = new Set(previous);
-
-          next.delete(question.id);
-
-          return next;
-        });
-
-        setWrongAttemptsByQuestion((previous) => ({
-          ...previous,
-          [question.id]: (previous[question.id] ?? 0) + 1,
-        }));
-
-        appendTerminalOutput(`Error:\n${message.text ?? "Terjadi kesalahan."}`);
-
-        break;
-      }
-
-      case "done": {
-        appendTerminalOutput(message.text ?? "Program selesai dijalankan.");
-
-        finishExecution(question);
-
-        break;
-      }
-    }
   };
 
   // Buat worker sesuai bahasa pemrograman.
@@ -312,94 +221,203 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
     return worker;
   };
 
+  // Jalankan satu kali eksekusi kode pada worker dan kembalikan hasilnya.
+  const runWorkerOnce = (codeToRun: string, logStatus = true): Promise<{ output: string; error?: string }> => {
+    return new Promise((resolve) => {
+      clearRunTimeout();
+
+      const runId = ++runIdRef.current;
+      let localOutput = "";
+      let settled = false;
+
+      const finish = (result: { output: string; error?: string }) => {
+        if (settled) return;
+        settled = true;
+        clearRunTimeout();
+        resolve(result);
+      };
+
+      try {
+        const worker = createWorker();
+
+        worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+          const message = event.data;
+          if (message.runId !== runId) return;
+
+          switch (message.type) {
+            case "status": {
+              if (logStatus && message.text) {
+                appendTerminalOutput(message.text);
+              }
+              break;
+            }
+            case "output": {
+              const text = message.text ?? "";
+              if (text !== "") {
+                localOutput += localOutput.length > 0 ? `\n${text}` : text;
+                appendTerminalOutput(text);
+              }
+              break;
+            }
+            case "stderr": {
+              appendTerminalOutput(`Warning: ${message.text ?? ""}`);
+              break;
+            }
+            case "error": {
+              const errText = message.text ?? "Terjadi kesalahan.";
+              appendTerminalOutput(`Error:\n${errText}`);
+              finish({ output: normalizeOutput(localOutput), error: errText });
+              break;
+            }
+            case "done": {
+              if (logStatus) {
+                appendTerminalOutput(message.text ?? "Program selesai dijalankan.");
+              }
+              finish({ output: normalizeOutput(localOutput) });
+              break;
+            }
+          }
+        };
+
+        worker.onerror = (event: ErrorEvent) => {
+          appendTerminalOutput(`Worker Error: ${event.message}`);
+          terminateWorker();
+          finish({ output: normalizeOutput(localOutput), error: event.message });
+        };
+
+        worker.postMessage({
+          type: "run",
+          runId,
+          code: codeToRun,
+        });
+
+        const timeoutDuration = studyCase.language === "python" ? 30000 : 10000;
+
+        timeoutRef.current = setTimeout(() => {
+          terminateWorker();
+          appendTerminalOutput("Waktu eksekusi habis. Program dihentikan.");
+          finish({ output: normalizeOutput(localOutput), error: "Waktu eksekusi habis." });
+        }, timeoutDuration);
+      } catch (error) {
+        const errText = error instanceof Error ? error.message : String(error);
+        appendTerminalOutput(errText);
+        terminateWorker();
+        finish({ output: normalizeOutput(localOutput), error: errText });
+      }
+    });
+  };
+
   // Tombol Uji Coba.
-  const handleRun = () => {
+  const handleRun = async () => {
     if (isRunning || isSubmitted) return;
 
     const question = activeQuestion;
 
     clearRunTimeout();
-
     setIsRunning(true);
-
     setTerminalOutput(`Menjalankan ${studyCase.filename}...`);
-
     outputAccumulatorRef.current = "";
 
-    const runId = ++runIdRef.current;
+    const testCases = question.testCases;
 
-    try {
-      const worker = createWorker();
+    if (testCases && testCases.length > 0) {
+      const results: StudyCaseTestCaseResult[] = [];
 
-      worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-        handleWorkerMessage(event, question, runId);
-      };
+      for (const tc of testCases) {
+        appendTerminalOutput(`\n[${tc.label}] Input: ${tc.inputDisplay}`);
+        const overriddenCode = applyInputOverrides(currentCode, tc.inputOverrides);
+        const fullCode = [tc.preambleCode, overriddenCode, tc.testCode].filter(Boolean).join("\n");
+        const { output, error } = await runWorkerOnce(fullCode, false);
+        const expected = normalizeOutput(tc.expectedOutput);
+        const passed = !error && output === expected;
 
-      worker.onerror = (event) => {
-        clearRunTimeout();
+        if (passed) {
+          appendTerminalOutput(`✓ ${tc.label} sesuai.`);
+        } else {
+          appendTerminalOutput(`✗ ${tc.label} belum sesuai (diharapkan: ${expected}, aktual: ${error ? `Error: ${error}` : output || "(kosong)"}).`);
+        }
 
-        setIsRunning(false);
+        results.push({
+          id: tc.id,
+          label: tc.label,
+          inputDisplay: tc.inputDisplay,
+          expectedOutput: expected,
+          actualOutput: output,
+          passed,
+          error,
+        });
+      }
 
+      const allPassed = results.every((item) => item.passed);
+      const passedCount = results.filter((item) => item.passed).length;
+
+      setTestCaseResultsByQuestion((previous) => ({
+        ...previous,
+        [question.id]: results,
+      }));
+
+      setActualOutputsByQuestion((previous) => ({
+        ...previous,
+        [question.id]: results.map((r) => `${r.label}: ${r.error ? `Error: ${r.error}` : r.actualOutput || "(kosong)"}`).join("\n"),
+      }));
+
+      if (allPassed) {
         setCompletedQuestionIds((previous) => {
           const next = new Set(previous);
-
-          next.delete(question.id);
-
+          next.add(question.id);
           return next;
         });
-
+        appendTerminalOutput(`\n✓ Semua uji coba (${passedCount}/${results.length}) sesuai dengan yang diharapkan.`);
+      } else {
+        setCompletedQuestionIds((previous) => {
+          const next = new Set(previous);
+          next.delete(question.id);
+          return next;
+        });
         setWrongAttemptsByQuestion((previous) => ({
           ...previous,
           [question.id]: (previous[question.id] ?? 0) + 1,
         }));
-
-        appendTerminalOutput(`Worker Error: ${event.message}`);
-
-        terminateWorker();
-      };
-
-      worker.postMessage({
-        type: "run",
-        runId,
-        code: currentCode,
-      });
-
-      const timeoutDuration = studyCase.language === "python" ? 30000 : 10000;
-
-      timeoutRef.current = setTimeout(() => {
-        terminateWorker();
-
-        setIsRunning(false);
-
-        appendTerminalOutput("Waktu eksekusi habis. Program dihentikan.");
-
-        setCompletedQuestionIds((previous) => {
-          const next = new Set(previous);
-
-          next.delete(question.id);
-
-          return next;
-        });
-
-        setWrongAttemptsByQuestion((previous) => ({
-          ...previous,
-          [question.id]: (previous[question.id] ?? 0) + 1,
-        }));
-      }, timeoutDuration);
-    } catch (error) {
-      clearRunTimeout();
+        appendTerminalOutput(`\nUji coba selesai (${passedCount}/${results.length} sesuai). Periksa kembali implementasi kode kamu.`);
+      }
 
       setIsRunning(false);
+      return;
+    }
 
-      appendTerminalOutput(error instanceof Error ? error.message : String(error));
+    // Mode 1 test case (fallback untuk soal tanpa testCases).
+    const { output, error } = await runWorkerOnce(currentCode, true);
 
+    setActualOutputsByQuestion((previous) => ({
+      ...previous,
+      [question.id]: error ? `Error: ${error}` : output,
+    }));
+
+    const expectedOutput = normalizeOutput(question.expectedOutput);
+
+    if (!error && output === expectedOutput) {
+      setCompletedQuestionIds((previous) => {
+        const next = new Set(previous);
+        next.add(question.id);
+        return next;
+      });
+      appendTerminalOutput("✓ Output sesuai dengan yang diharapkan.");
+    } else {
+      setCompletedQuestionIds((previous) => {
+        const next = new Set(previous);
+        next.delete(question.id);
+        return next;
+      });
       setWrongAttemptsByQuestion((previous) => ({
         ...previous,
         [question.id]: (previous[question.id] ?? 0) + 1,
       }));
-
-      terminateWorker();
+      if (!error) {
+        appendTerminalOutput("Output belum sesuai dengan yang diharapkan. Silakan periksa kembali kode program.");
+      }
     }
+
+    setIsRunning(false);
   };
 
   // Simpan perubahan kode.
@@ -565,6 +583,7 @@ export default function PracticeSandbox({ studyCase }: PracticeSandboxProps) {
               hasTested={Object.prototype.hasOwnProperty.call(actualOutputsByQuestion, activeQuestion.id)}
               isPassed={completedQuestionIds.has(activeQuestion.id)}
               studySet={studyCase.studySet}
+              testCaseResults={testCaseResultsByQuestion[activeQuestion.id]}
             />
 
             {/* Editor dan Terminal */}

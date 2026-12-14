@@ -11,8 +11,13 @@ export interface StudyCaseProgress {
   updatedAt: string;
 }
 
+interface CompactScoreCookie {
+  i: number;
+  r: Record<string, boolean>;
+  s: number;
+}
+
 const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 hari
-const COOKIE_CHUNK_SIZE = 3200;
 
 function setCookie(name: string, value: string): void {
   if (typeof document === "undefined") return;
@@ -36,43 +41,19 @@ function deleteCookie(name: string): void {
   document.cookie = `${encodeURIComponent(name)}=; path=/; max-age=0; SameSite=Lax`;
 }
 
-function writeChunkedCookie(prefix: string, rawJson: string): void {
-  const prevCountRaw = getCookie(`${prefix}_chunks`);
-  const prevCount = prevCountRaw ? Number.parseInt(prevCountRaw, 10) : 0;
-
-  const chunks: string[] = [];
-  for (let i = 0; i < rawJson.length; i += COOKIE_CHUNK_SIZE) {
-    chunks.push(rawJson.slice(i, i + COOKIE_CHUNK_SIZE));
+// Hapus cookie lama berukuran besar (jawaban/hasil) agar tidak memicu HTTP 431.
+function cleanupLegacyStudyCaseCookies(): void {
+  if (typeof document === "undefined" || !document.cookie) return;
+  const parts = document.cookie.split("; ");
+  for (const part of parts) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx === -1) continue;
+    const rawName = part.slice(0, eqIdx);
+    const decodedName = decodeURIComponent(rawName);
+    if (decodedName.startsWith("kabiru_sc_ans_") || decodedName.startsWith("kabiru_sc_result_")) {
+      deleteCookie(decodedName);
+    }
   }
-
-  // Batasi agar tidak melebihi batas jumlah cookie browser.
-  const maxChunks = 15;
-  const boundedChunks = chunks.slice(0, maxChunks);
-
-  setCookie(`${prefix}_chunks`, String(boundedChunks.length));
-  boundedChunks.forEach((chunk, index) => {
-    setCookie(`${prefix}_${index}`, chunk);
-  });
-
-  for (let i = boundedChunks.length; i < prevCount; i++) {
-    deleteCookie(`${prefix}_${i}`);
-  }
-}
-
-function readChunkedCookie(prefix: string): string | null {
-  const countRaw = getCookie(`${prefix}_chunks`);
-  if (!countRaw) return null;
-
-  const count = Number.parseInt(countRaw, 10);
-  if (!Number.isFinite(count) || count <= 0) return null;
-
-  let combined = "";
-  for (let i = 0; i < count; i++) {
-    const chunk = getCookie(`${prefix}_${i}`);
-    if (chunk === null) return null;
-    combined += chunk;
-  }
-  return combined;
 }
 
 function getProgressKeys(category: StudyCaseCategory, itemId: string, studySet?: string) {
@@ -80,7 +61,6 @@ function getProgressKeys(category: StudyCaseCategory, itemId: string, studySet?:
   return {
     localKey: `kabiru:practice-study-case-progress:${category}:${itemId}${suffix}`,
     scoreCookie: `kabiru_sc_score_${category}_${itemId}${suffix}`,
-    answersCookiePrefix: `kabiru_sc_ans_${category}_${itemId}${suffix}`,
   };
 }
 
@@ -88,33 +68,29 @@ export function getResultStorageKey(category: StudyCaseCategory, itemId: string,
   return `kabiru:practice-study-case-result:${category}:${itemId}${studySet ? `:${studySet}` : ""}`;
 }
 
-export function getResultCookieKey(category: StudyCaseCategory, itemId: string, studySet?: string): string {
-  return `kabiru_sc_result_${category}_${itemId}${studySet ? `_${studySet}` : ""}`;
-}
-
 export function saveStudyCaseProgress(category: StudyCaseCategory, itemId: string, progress: StudyCaseProgress, studySet?: string): void {
-  const { localKey, scoreCookie, answersCookiePrefix } = getProgressKeys(category, itemId, studySet);
+  const { localKey, scoreCookie } = getProgressKeys(category, itemId, studySet);
 
   try {
-    // 1. Simpan skor & status penyelesaian di cookie.
-    setCookie(
-      scoreCookie,
-      JSON.stringify({
-        activeIndex: progress.activeIndex,
-        completedQuestionIds: progress.completedQuestionIds,
-        wrongAttemptsByQuestion: progress.wrongAttemptsByQuestion,
-        score: progress.score,
-        updatedAt: progress.updatedAt,
-      })
-    );
+    cleanupLegacyStudyCaseCookies();
 
-    // 2. Simpan jawaban & output uji coba di cookie (chunked) dan localStorage.
-    const answersPayload = JSON.stringify({
-      codes: progress.codes,
-      actualOutputsByQuestion: progress.actualOutputsByQuestion,
-    });
-    writeChunkedCookie(answersCookiePrefix, answersPayload);
+    // Cookie hanya menyimpan status benar/salah per soal (tanpa kode) dan skor agar ukuran tetap kecil.
+    const resultsMap: Record<string, boolean> = {};
+    for (const qId of Object.keys(progress.wrongAttemptsByQuestion)) {
+      resultsMap[qId] = false;
+    }
+    for (const qId of progress.completedQuestionIds) {
+      resultsMap[qId] = true;
+    }
 
+    const compactCookie: CompactScoreCookie = {
+      i: progress.activeIndex,
+      r: resultsMap,
+      s: progress.score,
+    };
+    setCookie(scoreCookie, JSON.stringify(compactCookie));
+
+    // Kode dan output uji coba hanya disimpan di localStorage (tidak dikirim di header HTTP).
     if (typeof window !== "undefined") {
       window.localStorage.setItem(localKey, JSON.stringify(progress));
     }
@@ -124,9 +100,11 @@ export function saveStudyCaseProgress(category: StudyCaseCategory, itemId: strin
 }
 
 export function loadStudyCaseProgress(category: StudyCaseCategory, itemId: string, studySet?: string): StudyCaseProgress | null {
-  const { localKey, scoreCookie, answersCookiePrefix } = getProgressKeys(category, itemId, studySet);
+  const { localKey, scoreCookie } = getProgressKeys(category, itemId, studySet);
 
   try {
+    cleanupLegacyStudyCaseCookies();
+
     if (typeof window !== "undefined") {
       const localRaw = window.localStorage.getItem(localKey);
       if (localRaw) {
@@ -140,20 +118,37 @@ export function loadStudyCaseProgress(category: StudyCaseCategory, itemId: strin
     const scoreRaw = getCookie(scoreCookie);
     if (!scoreRaw) return null;
 
-    const scoreMeta = JSON.parse(scoreRaw) as Omit<StudyCaseProgress, "codes" | "actualOutputsByQuestion">;
-    const answersRaw = readChunkedCookie(answersCookiePrefix);
-    const answers = answersRaw
-      ? (JSON.parse(answersRaw) as Pick<StudyCaseProgress, "codes" | "actualOutputsByQuestion">)
-      : { codes: {}, actualOutputsByQuestion: {} };
+    const compact = JSON.parse(scoreRaw) as Partial<CompactScoreCookie> & {
+      activeIndex?: number;
+      completedQuestionIds?: string[];
+      wrongAttemptsByQuestion?: Record<string, number>;
+      score?: number;
+    };
+
+    const completedQuestionIds = compact.r
+      ? Object.entries(compact.r)
+          .filter(([, isCorrect]) => isCorrect)
+          .map(([qId]) => qId)
+      : Array.isArray(compact.completedQuestionIds)
+        ? compact.completedQuestionIds
+        : [];
+
+    const wrongAttemptsByQuestion: Record<string, number> = compact.r
+      ? Object.fromEntries(
+          Object.entries(compact.r)
+            .filter(([, isCorrect]) => !isCorrect)
+            .map(([qId]) => [qId, 1])
+        )
+      : (compact.wrongAttemptsByQuestion ?? {});
 
     return {
-      activeIndex: scoreMeta.activeIndex ?? 0,
-      completedQuestionIds: Array.isArray(scoreMeta.completedQuestionIds) ? scoreMeta.completedQuestionIds : [],
-      wrongAttemptsByQuestion: scoreMeta.wrongAttemptsByQuestion ?? {},
-      score: typeof scoreMeta.score === "number" ? scoreMeta.score : 0,
-      updatedAt: scoreMeta.updatedAt ?? new Date().toISOString(),
-      codes: answers.codes ?? {},
-      actualOutputsByQuestion: answers.actualOutputsByQuestion ?? {},
+      activeIndex: typeof compact.i === "number" ? compact.i : (compact.activeIndex ?? 0),
+      completedQuestionIds,
+      wrongAttemptsByQuestion,
+      score: typeof compact.s === "number" ? compact.s : (compact.score ?? 0),
+      updatedAt: new Date().toISOString(),
+      codes: {},
+      actualOutputsByQuestion: {},
     };
   } catch (error) {
     console.error("Gagal membaca progres studi kasus:", error);
@@ -163,13 +158,14 @@ export function loadStudyCaseProgress(category: StudyCaseCategory, itemId: strin
 
 export function saveStudyCaseResult(result: StoredPracticeStudyCaseResult): boolean {
   const storageKey = getResultStorageKey(result.category, result.itemId, result.studySet);
-  const cookieKey = getResultCookieKey(result.category, result.itemId, result.studySet);
   const serialized = JSON.stringify(result);
 
   try {
-    setCookie(cookieKey, serialized);
+    cleanupLegacyStudyCaseCookies();
+
     if (typeof window !== "undefined") {
       window.sessionStorage.setItem(storageKey, serialized);
+      window.localStorage.setItem(storageKey, serialized);
     }
     return true;
   } catch {
@@ -179,10 +175,14 @@ export function saveStudyCaseResult(result: StoredPracticeStudyCaseResult): bool
 
 export function loadStudyCaseResult(category: StudyCaseCategory, itemId: string, studySet?: string): StoredPracticeStudyCaseResult | null {
   const storageKey = getResultStorageKey(category, itemId, studySet);
-  const cookieKey = getResultCookieKey(category, itemId, studySet);
 
   try {
-    const raw = (typeof window !== "undefined" ? window.sessionStorage.getItem(storageKey) : null) ?? getCookie(cookieKey);
+    cleanupLegacyStudyCaseCookies();
+
+    const raw =
+      typeof window !== "undefined"
+        ? (window.sessionStorage.getItem(storageKey) ?? window.localStorage.getItem(storageKey))
+        : null;
     if (!raw) return null;
 
     const parsed = JSON.parse(raw) as StoredPracticeStudyCaseResult;

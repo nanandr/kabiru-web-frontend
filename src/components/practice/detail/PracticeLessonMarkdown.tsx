@@ -31,27 +31,29 @@ function hasContent(node: ReactNode): boolean {
   });
 }
 
-// Mencari elemen strong pertama secara rekursif.
-function findFirstStrong(node: ReactNode): ReactNode | null {
-  const elements = Children.toArray(node);
-
-  for (const element of elements) {
-    if (!isValidElement<{ children?: ReactNode }>(element)) {
-      continue;
-    }
-
-    if (element.type === "strong") {
-      return element.props.children ?? null;
-    }
-
-    const nestedStrong = findFirstStrong(element.props.children);
-
-    if (nestedStrong !== null) {
-      return nestedStrong;
-    }
+// Mengambil judul jika paragraf hanya berisi satu elemen bold (mis. > **Tahukah Kamu?**).
+function extractStandaloneStrongTitle(node: ReactNode): ReactNode | null {
+  if (!isValidElement<{ children?: ReactNode }>(node) || node.type !== "p") {
+    return null;
   }
 
-  return null;
+  const children = Children.toArray(node.props.children).filter((child) => {
+    if (typeof child === "string") {
+      return child.trim().length > 0;
+    }
+    return true;
+  });
+
+  if (children.length !== 1) {
+    return null;
+  }
+
+  const onlyChild = children[0];
+  if (!isValidElement<{ children?: ReactNode }>(onlyChild) || onlyChild.type !== "strong") {
+    return null;
+  }
+
+  return onlyChild.props.children ?? null;
 }
 
 export default function PracticeLessonMarkdown({ markdown, showCodeLanguage }: PracticeLessonMarkdownProps) {
@@ -77,11 +79,10 @@ export default function PracticeLessonMarkdown({ markdown, showCodeLanguage }: P
       // atau paragraf kosong.
       const content = Children.toArray(children).filter((child) => hasContent(child));
 
-      // Cari paragraf yang mengandung teks bold sebagai judul.
-      const titleIndex = content.findIndex((child) => findFirstStrong(child) !== null);
+      // Hanya anggap sebagai judul badge jika paragraf tersebut murni berisi **Judul**.
+      const titleIndex = content.findIndex((child) => extractStandaloneStrongTitle(child) !== null);
 
-      // Ambil teks bold sebagai judul badge.
-      const title = titleIndex >= 0 ? findFirstStrong(content[titleIndex]) : "Informasi";
+      const title = titleIndex >= 0 ? extractStandaloneStrongTitle(content[titleIndex]) : undefined;
 
       // Sisakan elemen selain paragraf judul.
       const body = titleIndex >= 0 ? content.filter((_, index) => index !== titleIndex) : content;

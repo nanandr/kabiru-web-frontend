@@ -27,6 +27,9 @@ export interface StoredPracticeStudyCaseResult extends PracticeStudyCaseResult {
 
 export interface PracticeStudyCaseResultPageProps {
   initialResult: PracticeStudyCaseResult;
+  topicId?: string;
+  continueHref?: string;
+  reviewHref?: string;
 }
 
 export interface ResultFeedbackCardProps {

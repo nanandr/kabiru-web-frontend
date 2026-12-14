@@ -9,7 +9,7 @@ import ResultActions from "./ResultActions";
 
 import { loadStudyCaseResult } from "@/lib/studyCaseStorage";
 import type { StoredPracticeStudyCaseResult } from "@/types/practiceStudyCaseResult";
-import type { PracticeStudyCaseResult, PracticeStudyCaseResultPageProps } from "@/types/practiceStudyCaseResult";
+import type { PracticeStudyCaseResultPageProps } from "@/types/practiceStudyCaseResult";
 
 export default function PracticeStudyCaseResultPage({ initialResult }: PracticeStudyCaseResultPageProps) {
   const [stored, setStored] = useState<StoredPracticeStudyCaseResult | null>(null);
@@ -24,7 +24,7 @@ export default function PracticeStudyCaseResultPage({ initialResult }: PracticeS
 
   const result = stored ?? initialResult;
 
-  const reviewHref = `/practice/${result.category}/${result.itemId}`;
+  const reviewHref = `/practice/${result.category}/${result.itemId}${result.studySet ? `#${result.studySet}` : ""}`;
 
   const isLatihan = Boolean(result.studySet);
   const continueHref = result.nextStudySet
